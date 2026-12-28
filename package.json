@@ -5,10 +5,12 @@
   "scripts": {
     "local": "NODE_ENV=production bun src/local.ts",
     "live": "NODE_ENV=production bun src/live.ts",
+    "backup": "bun src/backup.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.1",
     "hono": "^5.0.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

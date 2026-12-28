@@ -2,10 +2,10 @@ import { Database } from 'bun:sqlite'
 import { randomInt } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { mkdir, readdir, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { Hono } from 'hono'
 import { csrf } from 'hono/csrf'
-import { compress } from './compress'
+import { compress, thumbnail } from './compress'
 import { need, syncToken } from './env'
 import type { Order } from './nota'
 import page from '../web/local.html'
@@ -25,9 +25,10 @@ db.run(`CREATE TABLE IF NOT EXISTS events (
 db.run('CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, json TEXT NOT NULL)')
 
 type Event = { code: string; name: string; folder: string; created_at: string }
-export type Status = { total: number; synced: number; skipped: number; failed: string[]; error: string }
+export type Status = { total: number; synced: number; skipped: number; failed: string[]; latest: string[]; error: string }
 export type State = { liveUrl: string; error: string; events: (Event & { status?: Status })[]; orders: Order[] }
 
+const IMAGE = /\.(jpe?g|png|webp|tiff?)$/i
 const status = new Map<string, Status>()
 const lastSynced = new Map<string, string>()
 let connectionError = ''
@@ -53,20 +54,22 @@ async function pullOrders() {
 
 async function syncEvent(ev: Event) {
   const dir = join(PHOTO_DIR, ev.folder)
-  const st: Status = status.get(ev.code) ?? { total: 0, synced: 0, skipped: 0, failed: [], error: '' }
+  const st: Status = status.get(ev.code) ?? { total: 0, synced: 0, skipped: 0, failed: [], latest: [], error: '' }
   status.set(ev.code, st)
   try {
     const files = new Map<string, string>()
     let skipped = 0
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       if (entry.name.startsWith('.')) continue
-      if (!entry.isFile() || !/\.(jpe?g|png|webp|tiff?)$/i.test(entry.name)) { skipped++; continue }
+      if (!entry.isFile() || !IMAGE.test(entry.name)) { skipped++; continue }
       const s = await stat(join(dir, entry.name))
       // Teks watermark ikut jadi versi: kalau diganti di .env, semua foto diproses ulang.
-      files.set(entry.name, `${s.size}-${s.mtimeMs}-${WATERMARK}`)
+      // "v2" = kiriman yang menyertakan ukuran foto.
+      files.set(entry.name, `v2-${s.size}-${s.mtimeMs}-${WATERMARK}`)
     }
     st.total = files.size
     st.skipped = skipped
+    st.latest = [...files.keys()].sort().slice(-12).reverse()
 
     const snapshot = JSON.stringify([...files])
     if (lastSynced.get(ev.code) === snapshot) { st.error = ''; return }
@@ -83,15 +86,16 @@ async function syncEvent(ev: Event) {
     st.synced = [...files].filter(([file, version]) => remote[file] === version).length
     for (const [file, version] of files) {
       if (remote[file] === version) continue
-      let jpeg: Buffer
+      let preview: Awaited<ReturnType<typeof compress>>
       try {
-        jpeg = await compress(join(dir, file), WATERMARK)
+        preview = await compress(join(dir, file), WATERMARK)
       } catch (e) {
         console.error(`${ev.folder}/${file}: ${(e as Error).message}`)
         st.failed.push(file)
         continue
       }
-      await live('PUT', `${photoUrl(file)}?version=${encodeURIComponent(version)}`, new Uint8Array(jpeg))
+      const { jpeg, width, height } = preview
+      await live('PUT', `${photoUrl(file)}?${new URLSearchParams({ version, width: `${width}`, height: `${height}` })}`, new Uint8Array(jpeg))
       st.synced++
     }
     lastSynced.set(ev.code, snapshot)
@@ -125,6 +129,18 @@ app.get('/api/state', (c) =>
     events: events().map((ev) => ({ ...ev, folder: join(PHOTO_DIR, ev.folder), status: status.get(ev.code) })),
     orders: (db.query('SELECT json FROM orders ORDER BY id DESC').all() as { json: string }[]).map((o) => JSON.parse(o.json)),
   } satisfies State))
+
+app.get('/api/thumb/:code/:file', async (c) => {
+  const { code, file } = c.req.param()
+  const ev = db.query('SELECT folder FROM events WHERE code = ?').get(code) as { folder: string } | null
+  if (!ev || file !== basename(file) || !IMAGE.test(file)) return c.notFound()
+  try {
+    const jpeg = await thumbnail(join(PHOTO_DIR, ev.folder, file))
+    return c.body(new Uint8Array(jpeg), 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' })
+  } catch {
+    return c.notFound()
+  }
+})
 
 app.post('/api/events', async (c) => {
   const body = await c.req.json<any>().catch(() => ({}))

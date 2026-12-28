@@ -1,0 +1,27 @@
+# Untuk VPS. Isi DOMAIN, SYNC_TOKEN, dan WA_NUMBER di .env, lalu: docker compose up -d --build
+services:
+  live:
+    build: .
+    restart: unless-stopped
+    environment:
+      SYNC_TOKEN: ${SYNC_TOKEN:?isi SYNC_TOKEN di .env}
+      WA_NUMBER: ${WA_NUMBER:?isi WA_NUMBER di .env}
+    volumes:
+      - data:/app/data
+    # Sengaja tanpa "ports": hanya Caddy yang boleh mengakses live.
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:?isi DOMAIN di .env} --to live:3000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+    depends_on:
+      - live
+
+volumes:
+  data: # order dan preview foto
+  caddy: # sertifikat HTTPS

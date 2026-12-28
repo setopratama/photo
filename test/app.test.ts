@@ -31,14 +31,15 @@ const noise = (width: number, height: number) =>
 test('compress: 720p, maksimal 200 KB, ada watermark, orientasi benar', async () => {
   const path = join(tmp, 'noise.jpg')
   await noise(3000, 2000).withMetadata({ orientation: 6 }).jpeg().toFile(path)
-  const jpeg = await compress(path, 'STUDIO')
+  const { jpeg, width, height } = await compress(path, 'STUDIO')
   const meta = await sharp(jpeg).metadata()
   expect([meta.width, meta.height]).toEqual([720, 1080])
+  expect([width, height]).toEqual([720, 1080])
   expect(jpeg.length).toBeLessThanOrEqual(200 * 1024)
 
   const flat = join(tmp, 'flat.png')
   await sharp({ create: { width: 1080, height: 720, channels: 3, background: '#888' } }).png().toFile(flat)
-  expect((await sharp(await compress(flat, 'STUDIO')).stats()).channels[0]!.stdev).toBeGreaterThan(5)
+  expect((await sharp((await compress(flat, 'STUDIO')).jpeg).stats()).channels[0]!.stdev).toBeGreaterThan(5)
 })
 
 test('event -> folder -> live -> order -> dashboard', async () => {
@@ -53,11 +54,17 @@ test('event -> folder -> live -> order -> dashboard', async () => {
   await Bun.write(join(dir, 'rusak.jpg'), 'bukan foto')
   await Bun.write(join(dir, 'catatan.txt'), 'x')
   await local.sync()
-  expect((await state()).events.find((e) => e.code === code)!.status).toEqual({ total: 3, synced: 2, skipped: 1, failed: ['rusak.jpg'], error: '' })
+  expect((await state()).events.find((e) => e.code === code)!.status).toEqual({ total: 3, synced: 2, skipped: 1, failed: ['rusak.jpg'], latest: ['rusak.jpg', 'IMG_2.JPG', 'IMG 100% #1.jpg'], error: '' })
+
+  const thumb = async (file: string) => (await local.app.request(`/api/thumb/${code}/${encodeURIComponent(file)}`)).status
+  expect(await thumb('IMG 100% #1.jpg')).toBe(200)
+  await noise(100, 100).jpeg().toFile(join(tmp, 'photo', 'rahasia.jpg'))
+  for (const file of ['rusak.jpg', 'catatan.txt', 'tidak-ada.jpg', '../rahasia.jpg']) expect(await thumb(file)).toBe(404)
 
   const { Cookie } = await login(code)
   const event = await (await live.app.request('/api/event', { headers: { Cookie } })).json()
   expect(event.photos.map((p: any) => p.file)).toEqual(['IMG 100% #1.jpg', 'IMG_2.JPG'])
+  expect(event.photos[0]).toMatchObject({ width: 1080, height: 720 })
   const photo = `/api/photos/${event.photos[0].id}`
   expect((await live.app.request(photo, { headers: { Cookie } })).status).toBe(200)
 

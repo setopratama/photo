@@ -22,6 +22,11 @@ db.run('PRAGMA journal_mode = WAL')
 db.run('CREATE TABLE IF NOT EXISTS events (code TEXT PRIMARY KEY, name TEXT NOT NULL)')
 db.run(`CREATE TABLE IF NOT EXISTS photos (
   id TEXT PRIMARY KEY, code TEXT NOT NULL, file TEXT NOT NULL, version TEXT NOT NULL)`)
+// Database lama belum punya ukuran foto. Nilai awal 3:2 dipakai sampai fotonya dikirim ulang.
+if (!db.query("SELECT 1 FROM pragma_table_info('photos') WHERE name = 'width'").get()) {
+  db.run('ALTER TABLE photos ADD COLUMN width INTEGER NOT NULL DEFAULT 1080')
+  db.run('ALTER TABLE photos ADD COLUMN height INTEGER NOT NULL DEFAULT 720')
+}
 db.run('CREATE INDEX IF NOT EXISTS photos_code ON photos (code, file)')
 db.run(`CREATE TABLE IF NOT EXISTS orders (
   id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, event TEXT NOT NULL, name TEXT NOT NULL,
@@ -49,10 +54,14 @@ app.put('/sync/events/:code', async (c) => {
 
 app.put('/sync/events/:code/photos/:file', async (c) => {
   const { code, file } = c.req.param()
+  const width = Number(c.req.query('width'))
+  const height = Number(c.req.query('height'))
+  if (!(width > 0 && height > 0)) return c.json({ error: 'Ukuran foto tidak valid' }, 400)
   const id = photoId(code, file)
   await Bun.write(previewPath(id), await c.req.arrayBuffer())
-  db.query('INSERT INTO photos VALUES (?1, ?2, ?3, ?4) ON CONFLICT (id) DO UPDATE SET version = ?4').run(
-    id, code, file, c.req.query('version') ?? '')
+  db.query(`INSERT INTO photos (id, code, file, version, width, height) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    ON CONFLICT (id) DO UPDATE SET version = ?4, width = ?5, height = ?6`).run(
+    id, code, file, c.req.query('version') ?? '', width, height)
   return c.json({ ok: true })
 })
 
@@ -74,7 +83,7 @@ const MAX_FAILS = 10
 const FAIL_WINDOW = 60 * 60 * 1000
 const fails = new Map<string, { count: number; until: number }>()
 
-// Server hanya mendengar di 127.0.0.1, jadi entri terakhir selalu ditulis reverse proxy kita sendiri.
+// Port ini hanya terjangkau reverse proxy (127.0.0.1, atau jaringan internal Docker), jadi entri terakhir selalu ditulis proxy kita sendiri.
 const clientIp = (c: Context) => c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim() ?? 'local'
 
 const currentEvent = async (c: Context) => {
@@ -108,7 +117,7 @@ app.post('/api/logout', (c) => {
 app.get('/api/event', async (c) => {
   const event = await currentEvent(c)
   if (!event) return c.json({ error: 'Masukkan kode event dulu.' }, 401)
-  return c.json({ ...event, photos: db.query('SELECT id, file, version FROM photos WHERE code = ? ORDER BY file').all(event.code) })
+  return c.json({ ...event, photos: db.query('SELECT id, file, version, width, height FROM photos WHERE code = ? ORDER BY file').all(event.code) })
 })
 
 app.get('/api/photos/:id', async (c) => {
@@ -148,7 +157,7 @@ app.post('/api/orders', async (c) => {
 
 if (import.meta.main) {
   const server = Bun.serve({
-    hostname: '127.0.0.1', port: Number(process.env.PORT) || 3000, routes: { '/': page }, fetch: app.fetch,
+    hostname: process.env.HOST || '127.0.0.1', port: Number(process.env.PORT) || 3000, routes: { '/': page }, fetch: app.fetch,
   })
   console.log(`Live jalan di ${server.url}`)
 }

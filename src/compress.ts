@@ -36,5 +36,8 @@ export async function compress(path: string, text: string) {
     jpeg = await sharp(marked).jpeg({ quality, mozjpeg: true }).toBuffer()
     quality -= 10
   } while (jpeg.length > MAX_BYTES && quality >= 20)
-  return jpeg
+  return { jpeg, width: info.width, height: info.height }
 }
+
+/** Gambar kecil untuk dashboard, tanpa watermark karena hanya dilihat admin. */
+export const thumbnail = (path: string) => sharp(path).autoOrient().resize({ height: 240 }).jpeg({ quality: 70 }).toBuffer()
