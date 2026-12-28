@@ -1,0 +1,23 @@
+{
+  "name": "photo-order",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "local": "NODE_ENV=production bun src/local.ts",
+    "live": "NODE_ENV=production bun src/live.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "hono": "^5.0.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.1.2"
+  }
+}
